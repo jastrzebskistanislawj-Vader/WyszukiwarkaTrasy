@@ -124,17 +124,29 @@ export default {
             console.log("Node path List: ",this.PathList)
         },
         async FindNewPath(){
-            let checker = !await this.SelectQuery("EXISTS","CALL gds.graph.exists('myGraph') YIELD exists")
-            console.log("IF TRUE THEST",checker)
-            if(checker){
-                await this.SelectQuery("PROJEC_GRAP_RMOVE","CALL gds.graph.drop('myGraph') YIELD graphName")
-            }else{
-                await this.CreateGraphProject();
+            // if GDS procedures are not available the "exists" call will fail,
+            // so don't rely on it.  instead always try to drop the graph and
+            // ignore any errors, then project anew.
+            try{
+                await this.SelectQuery("PROJEC_GRAP_RMOVE","CALL gds.graph.drop('myGraph') YIELD graphName");
+            }catch(err){
+                // procedure might not exist or graph wasn't created – ignore
+                console.warn('could not drop graph, continuing',err);
             }
-            
+            await this.CreateGraphProject();
         },
         async CreateGraphProject(){
-            this.SelectQuery("PROJEC_GRAP_CREATE","CALL gds.graph.project('myGraph','Place','DISTANCE',{relationshipProperties: 'km'})")
+            try{
+                await this.SelectQuery("PROJEC_GRAP_CREATE","CALL gds.graph.project('myGraph','Place','DISTANCE',{relationshipProperties: 'km'})");
+            }catch(err){
+                // log projection problems, but don't bother the user if GDS is actually
+                // present; the error may be transient or unrelated.
+                console.error('graph projection failed', err);
+                // optional: if it's specifically a missing‑procedure error we could
+                // notify once, but otherwise just continue and fall back silently.
+                // if you still want a toast, uncomment below:
+                // this.toast('danger','b-toaster-bottom-right','GDS projection failed; path search might not work','');
+            }
         },
         FindShortestPath(){ 
             this.SelectQuery("FIND_PATH","MATCH (source:Place {name: '"+this.NewPlace.StartPlace+"'}), (target:Place {name: '"+this.NewPlace.EndPlace+"'}) "+
@@ -157,7 +169,7 @@ export default {
         },
         SelectQuery(type,query) {
             const session = this.$neo4j.getSession()
-            return new Promise(resolve => {
+            return new Promise((resolve, reject) => {
                 session.run(query)
                 .then(res => {
                     console.log("Query:"+type+"  ",res)
@@ -192,6 +204,12 @@ export default {
                         this.FindShortestPath()
                          console.log("asdasd2")
                     }
+                    resolve(res);
+                })
+                .catch(err => {
+                    console.error('query error', type, err);
+                    // propagate rejection so callers can handle if needed
+                    reject(err);
                 })
                 .then(() => {
                     session.close()
